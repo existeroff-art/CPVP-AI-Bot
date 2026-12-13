@@ -1,7 +1,6 @@
 package gg.cpvpbot.client;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
@@ -10,7 +9,6 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ClickType;
-import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
@@ -41,7 +39,7 @@ public final class CombatBrain {
     private int totemVerifyTicks;
     private int totemRetryCount;
     private boolean totemSwapPending;
-    private boolean totemInventoryOpened;
+    private boolean survivalMode;
     private UUID lockedTargetId;
     private int targetLockTicks;
     private int hudTicks;
@@ -92,6 +90,8 @@ public final class CombatBrain {
         updatePearlState(mc);
         if (mc.screen != null) return;
 
+        int reserveTotems = countReserveTotems(mc);
+        survivalMode = shouldDisengage(mc, reserveTotems);
         Player target = selectTarget(mc);
         if (target == null) {
             resetCombatSequences();
@@ -99,13 +99,14 @@ public final class CombatBrain {
         }
 
         aimAt(mc, target);
-        movementAssist(mc, target);
+        if (survivalMode) retreatAssist(mc, target);
+        else movementAssist(mc, target);
         updateHud(mc, target);
         tryAutomaticPearl(mc, target);
 
-        // Avoid initiating explosive trades when already in a critical state.
-        if (mc.player.getHealth() + mc.player.getAbsorptionAmount() <= 6.0f) {
-            resetCombatSequences();
+        // Survival takes priority over damage trades when health or reserves are low.
+        if (survivalMode) {
+            resetExplosiveSequences();
             return;
         }
 
@@ -121,20 +122,75 @@ public final class CombatBrain {
     }
 
     private Player selectTarget(Minecraft mc) {
-        if (lockedTargetId != null) {
-            Player locked = mc.level.players().stream()
-                .filter(p -> p.getUUID().equals(lockedTargetId))
-                .findFirst().orElse(null);
-            if (isValidTarget(mc, locked) && targetLockTicks > 0) return locked;
-        }
+        Player locked = lockedTargetId == null ? null : mc.level.players().stream()
+            .filter(p -> p.getUUID().equals(lockedTargetId))
+            .findFirst().orElse(null);
+        if (isValidTarget(mc, locked) && targetLockTicks > 0) return locked;
 
         Player next = mc.level.players().stream()
             .filter(p -> isValidTarget(mc, p))
-            .min(Comparator.comparingDouble(p -> mc.player.distanceToSqr(p)))
+            .min(Comparator.comparingDouble(p -> targetScore(mc, p)))
             .orElse(null);
         lockedTargetId = next == null ? null : next.getUUID();
-        targetLockTicks = next == null ? 0 : 10;
+        targetLockTicks = next == null ? 0 : 8;
         return next;
+    }
+
+    private double targetScore(Minecraft mc, Player target) {
+        double distance = mc.player.distanceTo(target);
+        double health = target.getHealth() + target.getAbsorptionAmount();
+        double armor = target.getArmorValue();
+        double score = distance * 3.0 + health * 0.65 + armor * 0.8;
+        var held = target.getMainHandItem();
+        if (held.is(Items.END_CRYSTAL) || held.is(Items.RESPAWN_ANCHOR)
+                || held.is(Items.TNT) || held.is(Items.END_ROD)) score -= 3.0;
+        if (mc.player.hasLineOfSight(target)) score -= 1.5;
+        return score;
+    }
+
+    private int countReserveTotems(Minecraft mc) {
+        int count = 0;
+        for (int slot = 0; slot < 36; slot++) {
+            var stack = mc.player.getInventory().getItem(slot);
+            if (stack.is(Items.TOTEM_OF_UNDYING)) count += stack.getCount();
+        }
+        return count;
+    }
+
+    private boolean shouldDisengage(Minecraft mc, int reserveTotems) {
+        float health = mc.player.getHealth() + mc.player.getAbsorptionAmount();
+        boolean offhandReady = mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING);
+        if (health <= 6.0f) return true;
+        if (health <= 10.0f && reserveTotems == 0 && !offhandReady) return true;
+        return health <= 8.0f && reserveTotems <= 1;
+    }
+
+    private void resetExplosiveSequences() {
+        crystalWaitTicks = 0;
+        crystalComboRemaining = 0;
+        awaitingCrystal = false;
+        pendingCrystalBase = null;
+        pendingAnchor = null;
+        anchorStage = 0;
+    }
+
+    private void retreatAssist(Minecraft mc, Player target) {
+        if (mc.player.isPassenger() || mc.player.isUsingItem()) return;
+        Vec3 away = mc.player.position().subtract(target.position());
+        double length = Math.sqrt(away.x * away.x + away.z * away.z);
+        if (length < 0.001) return;
+        double nx = away.x / length;
+        double nz = away.z / length;
+        Vec3 velocity = mc.player.getDeltaMovement();
+        double vx = velocity.x * 0.35 + nx * 0.12;
+        double vz = velocity.z * 0.35 + nz * 0.12;
+        double speed = Math.sqrt(vx * vx + vz * vz);
+        if (speed > 0.22) {
+            vx = vx / speed * 0.22;
+            vz = vz / speed * 0.22;
+        }
+        mc.player.setSprinting(true);
+        mc.player.setDeltaMovement(vx, velocity.y, vz);
     }
 
     private boolean isValidTarget(Minecraft mc, Player player) {
@@ -190,13 +246,16 @@ public final class CombatBrain {
     }
 
     private void aimAt(Minecraft mc, Player target) {
-        Vec3 delta = target.getBoundingBox().getCenter().subtract(mc.player.getEyePosition());
+        Vec3 predictedTarget = target.getBoundingBox().getCenter()
+            .add(target.getDeltaMovement().scale(1.5));
+        Vec3 delta = predictedTarget.subtract(mc.player.getEyePosition());
         double horizontal = Math.sqrt(delta.x * delta.x + delta.z * delta.z);
         float yaw = (float) (Math.toDegrees(Math.atan2(delta.z, delta.x)) - 90.0);
         float pitch = Mth.clamp((float) -Math.toDegrees(Math.atan2(delta.y, horizontal)), -88.0f, 88.0f);
         mc.player.setYRot(mc.player.getYRot()
-            + Mth.clamp(Mth.wrapDegrees(yaw - mc.player.getYRot()), -12.0f, 12.0f));
-        mc.player.setXRot(Mth.clamp(pitch - mc.player.getXRot(), -10.0f, 10.0f) + mc.player.getXRot());
+            + Mth.clamp(Mth.wrapDegrees(yaw - mc.player.getYRot()), -35.0f, 35.0f));
+        mc.player.setXRot(mc.player.getXRot()
+            + Mth.clamp(pitch - mc.player.getXRot(), -25.0f, 25.0f));
     }
 
     /**
@@ -277,8 +336,10 @@ public final class CombatBrain {
 
         double distance = mc.player.distanceTo(target);
         float health = mc.player.getHealth() + mc.player.getAbsorptionAmount();
-        boolean escape = health <= 8.0f && distance <= 9.0;
-        boolean engage = health > 10.0f && distance >= 7.0 && distance <= 12.0;
+        boolean escape = (health <= 8.0f || (survivalMode && health <= 10.0f))
+            && distance <= 12.0;
+        boolean engage = !survivalMode && health > 10.0f
+            && distance >= 7.0 && distance <= 12.0;
         if (!escape && !engage) return;
 
         selectSlot(mc, pearlSlot);
@@ -577,57 +638,40 @@ public final class CombatBrain {
      * main-hand slot is deliberately not consumed as the reserve when another
      * totem stack exists, allowing a main-hand backup to remain available.
      */
+    /**
+     * Refill offhand directly through the player's vanilla inventory menu.
+     * The inventory screen is never opened, so combat and movement keep ticking.
+     * Every SWAP is followed by an offhand verification before a retry.
+     */
     private void protectWithTotem(Minecraft mc) {
         if (mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) {
-            closeTotemInventory(mc);
             totemSwapPending = false;
             totemRetryCount = 0;
             return;
         }
+        if (mc.screen != null) return;
 
-        if (mc.screen != null && !(mc.screen instanceof InventoryScreen)) return;
         if (totemSwapPending) {
             if (totemVerifyTicks > 0) return;
             totemSwapPending = false;
             if (mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) {
-                closeTotemInventory(mc);
                 totemRetryCount = 0;
                 return;
             }
             if (totemRetryCount >= 3) {
-                closeTotemInventory(mc);
-                // Retry on the next client tick; never add an artificial cooldown.
                 totemRetryCount = 0;
                 return;
             }
         }
+
         int inventorySlot = findInventoryTotem(mc);
-        if (inventorySlot < 0) {
-            closeTotemInventory(mc);
-            return;
-        }
-
-        // Open the actual inventory, move a reserve totem to offhand with the
-        // vanilla SWAP action (button 40), then verify before closing the screen.
-        if (mc.screen == null) {
-            mc.setScreen(new InventoryScreen(mc.player));
-            totemInventoryOpened = true;
-        }
-        if (!(mc.screen instanceof InventoryScreen)) return;
-
+        if (inventorySlot < 0) return;
         int menuSlot = inventorySlot < 9 ? 36 + inventorySlot : inventorySlot;
         mc.gameMode.handleInventoryMouseClick(
-            mc.player.containerMenu.containerId, menuSlot, 40, ClickType.SWAP, mc.player);
+            mc.player.inventoryMenu.containerId, menuSlot, 40, ClickType.SWAP, mc.player);
         totemSwapPending = true;
         totemVerifyTicks = 1;
         totemRetryCount++;
-    }
-
-    private void closeTotemInventory(Minecraft mc) {
-        if (totemInventoryOpened && mc.screen instanceof InventoryScreen) {
-            mc.setScreen(null);
-        }
-        totemInventoryOpened = false;
     }
 
     private int findInventoryTotem(Minecraft mc) {
@@ -660,11 +704,10 @@ public final class CombatBrain {
 
     private void resetAll() {
         resetCombatSequences();
+        survivalMode = false;
         totemSwapPending = false;
-        totemInventoryOpened = false;
         totemVerifyTicks = 0;
         totemRetryCount = 0;
-        totemCooldown = 0;
         pearlPending = false;
         pearlPendingTicks = 0;
         pearlRetryDelay = 0;
