@@ -27,9 +27,12 @@ import java.util.Comparator;
 public final class CombatBrain {
     private static final double TARGET_RANGE = 18.0;
     private static final double MELEE_RANGE = 3.05;
-    private static final double CRYSTAL_SELF_MIN = 6.5;
+    private static final double CRYSTAL_SELF_MIN = 2.5;
     private static final double CRYSTAL_TARGET_MAX = 5.5;
-    private static final double EXPLOSIVE_SCAN_RANGE = 12.0;
+    private static final double EXPLOSIVE_SCAN_RANGE = 6.0;
+    // Conservative vanilla survival interaction limits; never extend reach.
+    private static final double BLOCK_REACH = 4.5;
+    private static final double ENTITY_REACH = 3.0;
 
     private boolean enabled;
     private int meleeCooldown;
@@ -76,7 +79,7 @@ public final class CombatBrain {
         protectWithTotem(mc);
         Player target = selectTarget(mc);
         if (target == null) {
-            resetSequences();
+            resetCombatSequences();
             return;
         }
 
@@ -162,13 +165,14 @@ public final class CombatBrain {
         EndCrystal crystal = mc.level.getEntitiesOfClass(
                 EndCrystal.class, mc.player.getBoundingBox().inflate(EXPLOSIVE_SCAN_RANGE),
                 e -> e.isAlive() && target.distanceTo(e) <= CRYSTAL_TARGET_MAX
-                    && mc.player.distanceTo(e) >= CRYSTAL_SELF_MIN)
+                    && mc.player.distanceTo(e) <= ENTITY_REACH)
             .stream()
             .min(Comparator.comparingDouble(e -> target.distanceToSqr(e)))
             .orElse(null);
 
         if (awaitingCrystal) {
-            if (crystal != null && mc.player.hasLineOfSight(crystal)) {
+            if (crystal != null && mc.player.hasLineOfSight(crystal)
+                    && mc.player.distanceTo(crystal) <= ENTITY_REACH) {
                 mc.gameMode.attack(mc.player, crystal);
                 mc.player.swing(InteractionHand.MAIN_HAND);
                 awaitingCrystal = false;
@@ -183,7 +187,8 @@ public final class CombatBrain {
         }
 
         if (crystal != null) {
-            if (!mc.player.hasLineOfSight(crystal)) return false;
+            if (!mc.player.hasLineOfSight(crystal)
+                    || mc.player.distanceTo(crystal) > ENTITY_REACH) return false;
             mc.gameMode.attack(mc.player, crystal);
             mc.player.swing(InteractionHand.MAIN_HAND);
             return true;
@@ -230,6 +235,8 @@ public final class CombatBrain {
             double selfDistance = mc.player.position().distanceTo(explosion);
             double targetDistance = target.position().distanceTo(explosion);
             if (selfDistance < CRYSTAL_SELF_MIN || targetDistance > CRYSTAL_TARGET_MAX) continue;
+            Vec3 hitPoint = Vec3.atCenterOf(pos).add(0.0, 1.0, 0.0);
+            if (!withinBlockReach(mc, hitPoint)) continue;
 
             double score = targetDistance + selfDistance * 0.12;
             if (score < bestScore) {
@@ -241,7 +248,8 @@ public final class CombatBrain {
     }
 
     private boolean anchorAura(Minecraft mc, Player target) {
-        if (mc.level.dimension() == Level.OVERWORLD) {
+        // Respawn anchors are safe to use in the Nether; they explode in the Overworld and End.
+        if (mc.level.dimension() == Level.NETHER) {
             anchorPlan = null;
             return false;
         }
@@ -253,9 +261,10 @@ public final class CombatBrain {
             BlockPos placePos = findAnchorPlacement(mc, target);
             if (placePos == null) return false;
             selectSlot(mc, anchorSlot);
+            Vec3 placePoint = Vec3.atCenterOf(placePos.below()).add(0.0, 0.5, 0.0);
+            if (!withinBlockReach(mc, placePoint)) return false;
             BlockHitResult placeHit = new BlockHitResult(
-                Vec3.atCenterOf(placePos.below()).add(0.0, 0.5, 0.0),
-                Direction.UP, placePos.below(), false);
+                placePoint, Direction.UP, placePos.below(), false);
             InteractionResult placed = mc.gameMode.useItemOn(
                 mc.player, InteractionHand.MAIN_HAND, placeHit);
             if (placed.consumesAction()) {
@@ -268,7 +277,8 @@ public final class CombatBrain {
 
         Vec3 blast = Vec3.atCenterOf(anchor);
         if (mc.player.position().distanceTo(blast) < CRYSTAL_SELF_MIN
-                || target.position().distanceTo(blast) > CRYSTAL_TARGET_MAX) return false;
+                || target.position().distanceTo(blast) > CRYSTAL_TARGET_MAX
+                || !withinBlockReach(mc, blast)) return false;
 
         int charge = mc.level.getBlockState(anchor).getValue(RespawnAnchorBlock.CHARGE);
         if (charge < 4) {
@@ -316,10 +326,15 @@ public final class CombatBrain {
             if (!mc.level.getBlockState(pos.below()).isSolid()) continue;
             Vec3 blast = Vec3.atCenterOf(pos);
             if (mc.player.position().distanceTo(blast) < CRYSTAL_SELF_MIN
-                    || target.position().distanceTo(blast) > CRYSTAL_TARGET_MAX) continue;
+                    || target.position().distanceTo(blast) > CRYSTAL_TARGET_MAX
+                    || !withinBlockReach(mc, Vec3.atCenterOf(pos.below()).add(0.0, 0.5, 0.0))) continue;
             return pos;
         }
         return null;
+    }
+
+    private boolean withinBlockReach(Minecraft mc, Vec3 hitPoint) {
+        return mc.player.getEyePosition().distanceTo(hitPoint) <= BLOCK_REACH;
     }
 
     private int findHotbarItem(Minecraft mc, net.minecraft.world.item.Item item) {
@@ -393,13 +408,17 @@ public final class CombatBrain {
         return -1;
     }
 
-    private void resetSequences() {
+    private void resetCombatSequences() {
         crystalComboRemaining = 0;
         awaitingCrystal = false;
         crystalWaitTicks = 0;
         anchorPlan = null;
         lockedTargetId = null;
         targetLockTicks = 0;
+    }
+
+    private void resetSequences() {
+        resetCombatSequences();
         totemSwapPending = false;
         totemVerifyTicks = 0;
         totemRetryCount = 0;
