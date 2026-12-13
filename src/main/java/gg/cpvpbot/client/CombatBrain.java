@@ -26,7 +26,7 @@ import java.util.Comparator;
  */
 public final class CombatBrain {
     private static final double TARGET_RANGE = 18.0;
-    private static final double MELEE_RANGE = 3.05;
+    private static final double MELEE_RANGE = 3.0;
     private static final double CRYSTAL_SELF_MIN = 2.5;
     private static final double CRYSTAL_TARGET_MAX = 5.5;
     private static final double EXPLOSIVE_SCAN_RANGE = 6.0;
