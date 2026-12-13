@@ -12,7 +12,6 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.SwordItem;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RespawnAnchorBlock;
@@ -161,7 +160,9 @@ public final class CombatBrain {
         int bestScore = -1;
         for (int slot = 0; slot < 9; slot++) {
             var stack = mc.player.getInventory().getItem(slot);
-            if (!(stack.getItem() instanceof SwordItem)) continue;
+            if (!(stack.is(Items.NETHERITE_SWORD) || stack.is(Items.DIAMOND_SWORD)
+                    || stack.is(Items.IRON_SWORD) || stack.is(Items.STONE_SWORD)
+                    || stack.is(Items.GOLDEN_SWORD) || stack.is(Items.WOODEN_SWORD))) continue;
             int score = stack.is(Items.NETHERITE_SWORD) ? 5
                 : stack.is(Items.DIAMOND_SWORD) ? 4
                 : stack.is(Items.IRON_SWORD) ? 3
