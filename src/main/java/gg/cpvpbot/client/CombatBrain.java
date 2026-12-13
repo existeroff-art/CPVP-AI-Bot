@@ -16,6 +16,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RespawnAnchorBlock;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.core.particles.ParticleTypes;
 
 import java.util.Comparator;
 import java.util.UUID;
@@ -44,6 +45,8 @@ public final class CombatBrain {
     private int targetLockTicks;
     private int hudTicks;
     private int strafeTicks;
+    private UUID observedTargetId;
+    private float lastTargetHealth = -1.0f;
     private int crystalWaitTicks;
     private int crystalComboRemaining;
     private boolean awaitingCrystal;
@@ -98,6 +101,7 @@ public final class CombatBrain {
             return;
         }
 
+        observeTargetTotemPop(mc, target);
         aimAt(mc, target);
         if (survivalMode) retreatAssist(mc, target);
         else movementAssist(mc, target);
@@ -161,8 +165,11 @@ public final class CombatBrain {
         float health = mc.player.getHealth() + mc.player.getAbsorptionAmount();
         boolean offhandReady = mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING);
         if (health <= 6.0f) return true;
-        if (health <= 10.0f && reserveTotems == 0 && !offhandReady) return true;
-        return health <= 8.0f && reserveTotems <= 1;
+        // With only one or two reserve totems, stop taking explosive trades
+        // once health is pressured; stay aggressive while healthy.
+        if (health <= 10.0f && reserveTotems <= 2) return true;
+        if (health <= 8.0f && reserveTotems == 0) return true;
+        return !offhandReady && health <= 12.0f && reserveTotems <= 1;
     }
 
     private void resetExplosiveSequences() {
@@ -197,6 +204,33 @@ public final class CombatBrain {
         return player != null && player != mc.player && player.isAlive()
             && !player.isSpectator() && !player.isCreative()
             && mc.player.distanceToSqr(player) <= TARGET_RANGE * TARGET_RANGE;
+    }
+
+    private void observeTargetTotemPop(Minecraft mc, Player target) {
+        UUID currentId = target.getUUID();
+        float health = target.getHealth();
+        if (!currentId.equals(observedTargetId)) {
+            observedTargetId = currentId;
+            lastTargetHealth = health;
+            return;
+        }
+
+        // A living player dropping to one HP is a useful client-side pop signal.
+        // Keep the effect deliberately small for low-end Android renderers.
+        if (target.isAlive() && lastTargetHealth > 1.25f && health <= 1.0f) {
+            double x = target.getX();
+            double y = target.getY() + target.getBbHeight() * 0.55;
+            double z = target.getZ();
+            for (int i = 0; i < 8; i++) {
+                double angle = (Math.PI * 2.0 * i) / 8.0;
+                mc.level.addParticle(ParticleTypes.TOTEM_OF_UNDYING, x, y, z,
+                    Math.cos(angle) * 0.08, 0.08 + (i % 3) * 0.025, Math.sin(angle) * 0.08);
+            }
+            mc.player.displayClientMessage(
+                net.minecraft.network.chat.Component.literal("TOTEM POP: " + target.getName().getString()), true);
+            hudTicks = 12;
+        }
+        lastTargetHealth = health;
     }
 
     private void updateHud(Minecraft mc, Player target) {
@@ -282,7 +316,8 @@ public final class CombatBrain {
             vx = vx / speed * 0.18;
             vz = vz / speed * 0.18;
         }
-        mc.player.setSprinting(distance > 3.2);
+        // Sprint only on the approach leg; the orbit leg stays controlled.
+        mc.player.setSprinting(distance > 3.6 && forward > 0.0);
         mc.player.setDeltaMovement(vx, velocity.y, vz);
     }
 
@@ -705,6 +740,8 @@ public final class CombatBrain {
     private void resetAll() {
         resetCombatSequences();
         survivalMode = false;
+        observedTargetId = null;
+        lastTargetHealth = -1.0f;
         totemSwapPending = false;
         totemVerifyTicks = 0;
         totemRetryCount = 0;
