@@ -50,3 +50,14 @@ The remapped mod JAR is in `build/libs/`. GitHub Actions uploads the JAR as a wo
 - Crystal placement, crystal break timing, anchor stages, and D-tap behavior require controlled in-game testing. The current controller does not claim a complete blast-damage simulator or reliable server-side totem-pop detection.
 - Server-specific combat-tag pearl delays cannot be predicted from the client alone.
 - Use only on servers where combat automation is permitted. No anti-cheat bypass, reach extension, packet spoofing, or stealth behavior is included.
+
+
+## v0.12.0 combat refinement
+
+- Defensive mode activates under pressure when reserve totems are down to one or two; healthy players remain aggressive.
+- Defensive mode uses hysteresis: it does not flip rapidly back to aggression until health and reserve supply recover and the offhand totem is ready.
+- Movement uses longer orbit phases, lower lateral acceleration, stronger velocity damping, and a capped horizontal speed for smoother approach/strafe behavior.
+- Adds a lightweight eight-particle totem-pop-style feedback effect and a short action-bar alert when the selected target's observed health transitions to one HP while alive. This is a heuristic visual cue, not authoritative server event detection.
+- Auto-mend remains intentionally out of scope for this release.
+
+All visuals use a small fixed particle count; no shaders, animated textures, or expensive screen effects are added. Live testing is still required for combat behavior, inventory synchronization, and target feedback.
