@@ -1,24 +1,29 @@
 # CPVP AI Bot — Fabric 1.21.11
 
-Target: Minecraft 1.21.11, Fabric Loader, Java 21. Designed to stay lightweight on Android/Pojav-style launchers.
+Target: Minecraft 1.21.11, Fabric Loader, Java 21. Lightweight client mod for Android/Pojav-style launchers.
 
-## v0.4.0 implementation
+## v0.6.0 system upgrade
 
 - F6 master toggle.
-- Nearest-player target selection (18-block scan; excludes spectators and creative players).
-- Bounded aim adjustment and cooldown-aware melee attack at close range.
-- End-crystal detection, placement from the hotbar, and breaking when conservative distance checks pass.
-- Two-cycle crystal place/break follow-up sequence (D-tap-style attempt).
-- Respawn-anchor placement, glowstone charging, and detonation outside the Overworld.
-- Automatic totem swap into the offhand.
+- Sticky target lock to reduce target switching when nearby players cross paths.
+- Target/health/offhand-totem status line, refreshed once per second.
+- Melee attack gated by range, line of sight and vanilla attack-strength cooldown.
+- Crystal placement/break sequence and anchor interaction retained from the previous iteration.
+- Offhand reserve-totem controller:
+  - scans hotbar first, then main inventory;
+  - maps player inventory slots to the player-menu slots;
+  - sends a single offhand SWAP click;
+  - waits for the offhand state to update before considering the action confirmed;
+  - bounded retries and backoff;
+  - no inventory clicks while another container screen is open.
 
-## Safety and limitations
+## Safety and known limitations
 
-- Intended only for worlds/servers where automated combat is explicitly permitted.
-- No anti-cheat bypass, packet spoofing, stealth, or evasion code.
-- Explosive safety uses conservative distance gates, not a complete Minecraft blast-damage simulation. Do not treat it as a guarantee against self-damage.
-- This is a source/build iteration, not proof of correct behavior on every server. Server latency, protection plugins, inventory state, and combat rules can affect interactions.
-- Runtime testing in Minecraft 1.21.11 is still required, especially for anchor interaction and the crystal follow-up sequence.
+- Use only where combat automation is explicitly permitted.
+- No anti-cheat bypass, packet spoofing, stealth, or evasion. Delays are for reliable state transitions.
+- Explosive checks are conservative distance filters, not a complete blast-damage model.
+- The HUD reports client-observed state; it is not server confirmation.
+- Build success is not gameplay validation. Test in a controlled world first; anchor/crystal timing, server inventory sync, and Pojav input behavior still need runtime verification.
 
 ## Build
 
