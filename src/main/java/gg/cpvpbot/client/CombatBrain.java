@@ -9,6 +9,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -33,6 +34,9 @@ public final class CombatBrain {
     private int meleeCooldown;
     private int explosiveCooldown;
     private int totemCooldown;
+    private int totemVerifyTicks;
+    private boolean totemSwapPending;
+    private int totemRetryCount;
     private int crystalComboRemaining;
     private int crystalWaitTicks;
     private boolean awaitingCrystal;
@@ -61,6 +65,7 @@ public final class CombatBrain {
         if (meleeCooldown > 0) meleeCooldown--;
         if (explosiveCooldown > 0) explosiveCooldown--;
         if (totemCooldown > 0) totemCooldown--;
+        if (totemVerifyTicks > 0) totemVerifyTicks--;
 
         protectWithTotem(mc);
         Player target = selectTarget(mc);
@@ -297,24 +302,53 @@ public final class CombatBrain {
         mc.player.getInventory().setSelectedSlot(slot);
     }
 
+    /**
+     * Keeps a totem in the offhand using one atomic SWAP click. The action is
+     * rate-limited and verified on a later client tick; it never runs while a
+     * container screen is open, so menu slot indices cannot target a chest.
+     */
     private void protectWithTotem(Minecraft mc) {
-        if (totemCooldown > 0 || mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) return;
-        for (int slot = 0; slot < 36; slot++) {
-            if (!mc.player.getInventory().getItem(slot).is(Items.TOTEM_OF_UNDYING)) continue;
-            if (slot < 9) {
-                mc.gameMode.handleInventoryMouseClick(
-                    mc.player.containerMenu.containerId, 45, slot, ClickType.SWAP, mc.player);
-            } else {
-                mc.gameMode.handleInventoryMouseClick(
-                    mc.player.containerMenu.containerId, slot, 0, ClickType.PICKUP, mc.player);
-                mc.gameMode.handleInventoryMouseClick(
-                    mc.player.containerMenu.containerId, 45, 0, ClickType.PICKUP, mc.player);
-                mc.gameMode.handleInventoryMouseClick(
-                    mc.player.containerMenu.containerId, slot, 0, ClickType.PICKUP, mc.player);
-            }
-            totemCooldown = 12;
+        if (mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) {
+            totemSwapPending = false;
+            totemRetryCount = 0;
             return;
         }
+        if (mc.screen != null || !(mc.player.containerMenu instanceof InventoryMenu)) return;
+
+        if (totemSwapPending) {
+            if (totemVerifyTicks > 0) return;
+            totemSwapPending = false;
+            if (totemRetryCount >= 3) {
+                totemCooldown = 20;
+                totemRetryCount = 0;
+                return;
+            }
+        }
+        if (totemCooldown > 0) return;
+
+        int inventorySlot = findInventoryTotem(mc);
+        if (inventorySlot < 0) return;
+
+        // Player inventory menu: hotbar 0..8 maps to 36..44; main inventory
+        // slots 9..35 map directly. Button 40 is the offhand SWAP target.
+        int menuSlot = inventorySlot < 9 ? 36 + inventorySlot : inventorySlot;
+        mc.gameMode.handleInventoryMouseClick(
+            mc.player.containerMenu.containerId, menuSlot, 40, ClickType.SWAP, mc.player);
+
+        totemSwapPending = true;
+        totemVerifyTicks = 3;
+        totemCooldown = 6;
+        totemRetryCount++;
+    }
+
+    private int findInventoryTotem(Minecraft mc) {
+        // Prefer hotbar reserves for a quick offhand swap, then main inventory.
+        for (int slot = 0; slot < 36; slot++) {
+            if (mc.player.getInventory().getItem(slot).is(Items.TOTEM_OF_UNDYING)) {
+                return slot;
+            }
+        }
+        return -1;
     }
 
     private void resetSequences() {
@@ -322,5 +356,8 @@ public final class CombatBrain {
         awaitingCrystal = false;
         crystalWaitTicks = 0;
         anchorPlan = null;
+        totemSwapPending = false;
+        totemVerifyTicks = 0;
+        totemRetryCount = 0;
     }
 }
