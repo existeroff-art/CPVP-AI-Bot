@@ -1,6 +1,7 @@
 package gg.cpvpbot.client;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
@@ -40,6 +41,7 @@ public final class CombatBrain {
     private int totemVerifyTicks;
     private int totemRetryCount;
     private boolean totemSwapPending;
+    private boolean totemInventoryOpened;
     private UUID lockedTargetId;
     private int targetLockTicks;
     private int hudTicks;
@@ -81,6 +83,7 @@ public final class CombatBrain {
 
         // Survival logic must continue even when no opponent is currently targetable.
         protectWithTotem(mc);
+        if (mc.screen != null) return;
 
         Player target = selectTarget(mc);
         if (target == null) {
@@ -104,7 +107,7 @@ public final class CombatBrain {
             if (crystalAura(mc, target)) {
                 explosiveCooldown = 1;
             } else if (anchorAura(mc, target)) {
-                explosiveCooldown = 2;
+                explosiveCooldown = 1;
             }
         }
     }
@@ -150,6 +153,9 @@ public final class CombatBrain {
         selectSlot(mc, swordSlot);
         if (meleeCooldown > 0 || mc.player.getAttackStrengthScale(0.5f) < 0.90f) return;
 
+        // Sprint-hit knockback works with ordinary swords too; Knockback enchantment
+        // adds to it when present. Keep the hit inside vanilla attack reach/cooldown.
+        mc.player.setSprinting(true);
         mc.gameMode.attack(mc.player, target);
         mc.player.swing(InteractionHand.MAIN_HAND);
         meleeCooldown = 1;
@@ -478,20 +484,23 @@ public final class CombatBrain {
      */
     private void protectWithTotem(Minecraft mc) {
         if (mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) {
+            closeTotemInventory(mc);
             totemSwapPending = false;
             totemRetryCount = 0;
             return;
         }
-        if (mc.screen != null || !(mc.player.containerMenu instanceof InventoryMenu)) return;
 
+        if (mc.screen != null && !(mc.screen instanceof InventoryScreen)) return;
         if (totemSwapPending) {
             if (totemVerifyTicks > 0) return;
             totemSwapPending = false;
             if (mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) {
+                closeTotemInventory(mc);
                 totemRetryCount = 0;
                 return;
             }
             if (totemRetryCount >= 3) {
+                closeTotemInventory(mc);
                 totemCooldown = 2;
                 totemRetryCount = 0;
                 return;
@@ -500,7 +509,19 @@ public final class CombatBrain {
         if (totemCooldown > 0) return;
 
         int inventorySlot = findInventoryTotem(mc);
-        if (inventorySlot < 0) return;
+        if (inventorySlot < 0) {
+            closeTotemInventory(mc);
+            return;
+        }
+
+        // Open the actual inventory, move a reserve totem to offhand with the
+        // vanilla SWAP action (button 40), then verify before closing the screen.
+        if (mc.screen == null) {
+            mc.setScreen(new InventoryScreen(mc.player));
+            totemInventoryOpened = true;
+        }
+        if (!(mc.screen instanceof InventoryScreen)) return;
+
         int menuSlot = inventorySlot < 9 ? 36 + inventorySlot : inventorySlot;
         mc.gameMode.handleInventoryMouseClick(
             mc.player.containerMenu.containerId, menuSlot, 40, ClickType.SWAP, mc.player);
@@ -508,6 +529,13 @@ public final class CombatBrain {
         totemVerifyTicks = 1;
         totemCooldown = 1;
         totemRetryCount++;
+    }
+
+    private void closeTotemInventory(Minecraft mc) {
+        if (totemInventoryOpened && mc.screen instanceof InventoryScreen) {
+            mc.setScreen(null);
+        }
+        totemInventoryOpened = false;
     }
 
     private int findInventoryTotem(Minecraft mc) {
@@ -541,6 +569,7 @@ public final class CombatBrain {
     private void resetAll() {
         resetCombatSequences();
         totemSwapPending = false;
+        totemInventoryOpened = false;
         totemVerifyTicks = 0;
         totemRetryCount = 0;
         totemCooldown = 0;
