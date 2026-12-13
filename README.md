@@ -1,41 +1,31 @@
 # CPVP AI Bot — Fabric 1.21.11
 
-Target: Minecraft 1.21.11, Fabric Loader, Java 21. Client-side mod intended to remain lightweight on PojavLauncher.
+Target: Minecraft 1.21.11, Fabric Loader, Java 21. Designed to stay lightweight on Android/Pojav-style launchers.
 
-## Current implementation status
+## v0.4.0 implementation
 
-This is the first source scaffold, not a finished autonomous Crystal PvP combat bot.
+- F6 master toggle.
+- Nearest-player target selection (18-block scan; excludes spectators and creative players).
+- Bounded aim adjustment and cooldown-aware melee attack at close range.
+- End-crystal detection, placement from the hotbar, and breaking when conservative distance checks pass.
+- Two-cycle crystal place/break follow-up sequence (D-tap-style attempt).
+- Respawn-anchor placement, glowstone charging, and detonation outside the Overworld.
+- Automatic totem swap into the offhand.
 
-Implemented:
-- Fabric client entrypoint and end-tick loop
-- Nearby-player and effective-health observation
-- Deterministic decision policy (`IDLE`, `DISENGAGE`, `ENGAGE`)
-- GitHub Actions build workflow
+## Safety and limitations
 
-Not implemented yet:
-- Crystal placement/break execution
-- Anchor combat
-- Totem swapping
-- Movement/aim control
-- GUI/configuration
-- Learning/training persistence
-
-Combat execution is intentionally not activated in this first scaffold. The next pass must implement and test each action in a private test world before calling it a working bot.
+- Intended only for worlds/servers where automated combat is explicitly permitted.
+- No anti-cheat bypass, packet spoofing, stealth, or evasion code.
+- Explosive safety uses conservative distance gates, not a complete Minecraft blast-damage simulation. Do not treat it as a guarantee against self-damage.
+- This is a source/build iteration, not proof of correct behavior on every server. Server latency, protection plugins, inventory state, and combat rules can affect interactions.
+- Runtime testing in Minecraft 1.21.11 is still required, especially for anchor interaction and the crystal follow-up sequence.
 
 ## Build
 
-Requires JDK 21 and Gradle. Run:
+Requires JDK 21 and Gradle:
 
 ```bash
-gradle build
+gradle build --no-daemon
 ```
 
-The remapped mod JAR will be in `build/libs/`.
-
-## GitHub Actions
-
-Push this project to a GitHub repository. The workflow in `.github/workflows/build.yml` builds it and uploads `build/libs/*.jar` as an Actions artifact.
-
-## Scope
-
-No anti-cheat bypass, server exploitation, or evasion features.
+The remapped mod JAR is in `build/libs/`. GitHub Actions uploads the JAR as a workflow artifact.
