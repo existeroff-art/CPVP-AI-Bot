@@ -270,8 +270,9 @@ public final class CombatBrain {
     }
 
     private void tryAutomaticPearl(Minecraft mc, Player target) {
-        if (pearlPending || pearlRetryTicks > 0
-                || mc.player.getCooldowns().isOnCooldown(Items.ENDER_PEARL)
+        int pearlSlot = findHotbarItem(mc, Items.ENDER_PEARL);
+        if (pearlPending || pearlRetryTicks > 0 || pearlSlot < 0
+                || mc.player.getCooldowns().isOnCooldown(mc.player.getInventory().getItem(pearlSlot))
                 || !mc.player.hasLineOfSight(target)) return;
 
         double distance = mc.player.distanceTo(target);
@@ -279,9 +280,6 @@ public final class CombatBrain {
         boolean escape = health <= 8.0f && distance <= 9.0;
         boolean engage = health > 10.0f && distance >= 7.0 && distance <= 12.0;
         if (!escape && !engage) return;
-
-        int pearlSlot = findHotbarItem(mc, Items.ENDER_PEARL);
-        if (pearlSlot < 0) return;
 
         selectSlot(mc, pearlSlot);
         if (escape) {
