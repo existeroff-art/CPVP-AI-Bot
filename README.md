@@ -1,24 +1,27 @@
 # CPVP AI Bot — Fabric 1.21.11
 
-Target: Minecraft 1.21.11, Fabric Loader, Java 21. Lightweight client mod for Android/Pojav-style launchers.
+Target: Minecraft 1.21.11, Fabric Loader, Java 21. Kept intentionally lightweight for Android/Pojav-style launchers.
 
-## v0.7.0 controller corrections
+## v0.8.0 controller work
 
 - F6 master toggle retained.
-- Totem reserve swapping runs independently of target selection, so losing a target no longer clears a pending inventory swap.
-- Totem swaps use the player inventory menu's offhand SWAP button, then wait for the offhand state to update with bounded retries/backoff.
-- Melee attacks are capped at 3.0 blocks and still require line of sight and vanilla attack cooldown.
-- Crystal breaking is restricted to nearby crystals inside a conservative 3.0-block entity-interaction limit.
-- Crystal and anchor placement/interaction candidates must be within a conservative 4.5-block block-interaction limit.
-- Respawn-anchor dimension handling is corrected: anchors are safe to charge in the Nether and explosive in the Overworld/End.
-- Explosive placement uses conservative player/target distance filters and ordinary client game-mode interactions.
+- Totem refill is independent of target selection and uses the player inventory's offhand SWAP action, with a one-tick verification/retry loop.
+- Keeps a selected main-hand reserve totem when another reserve stack is available.
+- Melee selects a hotbar sword automatically, aims at a valid target, and respects vanilla attack cooldown and reach.
+- Crystal routine can select an existing obsidian/bedrock base or attempt to place obsidian before placing a crystal.
+- Crystal and anchor routines are staged across ticks instead of assuming the world changed immediately.
+- Anchor routine places an anchor, charges it once, and then attempts detonation in the Overworld/End; anchors are not detonated in the Nether.
+- Adds a capped approach/strafe movement assist and target lock.
+- Uses ordinary client game-mode interactions and vanilla interaction distances.
 
-## Important limits
+## Known limits
 
+- This is not a guaranteed HT1-level combat agent. It does not implement a complete blast-damage simulator, reliable server-side totem-pop event tracking, pearl tech, full double-tap timing, advanced anchor variants, or weapon-enchantment scoring.
+- The movement assist is deliberately conservative and may need tuning for a specific server, ping, or launcher.
+- A 0–1 tick client-side swap request cannot guarantee server confirmation in 0–1 ticks. The controller verifies the offhand state and retries; inventory/container state and server latency still apply.
+- Some servers disable or restrict automated interactions. Use only where permitted.
 - No reach extension, packet spoofing, anti-cheat bypass, stealth, or evasion.
-- The explosive distance checks are not a complete Minecraft blast-damage simulation. They cannot guarantee survival or optimal damage.
-- Server protection, latency, inventory synchronization, Pojav input behavior, and exact server rules can still affect results.
-- This branch has not yet passed a live in-game test. A successful compile is not proof that every combat sequence works.
+- CI compilation/package success is not proof of correct live-game behavior. Test in a private practice world/server first, especially explosive self-damage and inventory behavior.
 
 ## Build
 
