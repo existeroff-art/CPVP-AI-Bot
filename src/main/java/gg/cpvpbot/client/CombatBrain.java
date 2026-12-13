@@ -6,7 +6,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.item.EndCrystal;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -65,7 +65,7 @@ public final class CombatBrain {
     private boolean crystalAction(Minecraft mc, Player enemy) {
         List<EndCrystal> crystals = mc.level.getEntitiesOfClass(EndCrystal.class,
             mc.player.getBoundingBox().inflate(5.0), c -> c.isAlive() && mc.player.distanceToSqr(c) <= 25.0);
-        EndCrystal crystal = crystals.stream().min(Comparator.comparingDouble(mc.player::distanceToSqr)).orElse(null);
+        EndCrystal crystal = crystals.stream().min(Comparator.comparingDouble((EndCrystal e) -> mc.player.distanceToSqr(e))).orElse(null);
         if (crystal != null && mc.player.hasLineOfSight(crystal)) {
             mc.gameMode.attack(mc.player, crystal);
             mc.player.swing(InteractionHand.MAIN_HAND);
