@@ -129,7 +129,7 @@ public final class CombatBrain {
     private void updateHud(Minecraft mc, Player target) {
         if (hudTicks > 0) return;
         String totem = mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING) ? "READY" : "MISSING";
-        String line = "CPVP AI | " + target.getGameProfile().getName()
+        String line = "CPVP AI | " + target.getName().getString()
             + " | " + Math.round(target.getHealth() + target.getAbsorptionAmount())
             + "hp | Totem: " + totem;
         mc.player.displayClientMessage(
