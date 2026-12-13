@@ -42,7 +42,7 @@ public final class CpvpAiBot implements ClientModInitializer {
             "key." + MOD_ID + "." + name,
             InputConstants.Type.KEYSYM,
             key,
-            "category." + MOD_ID
+            KeyMapping.Category.MISC
         ));
     }
 }
