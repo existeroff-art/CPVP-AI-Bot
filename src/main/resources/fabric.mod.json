@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "cpvp_ai_bot",
+  "version": "${version}",
+  "name": "CPVP AI Bot",
+  "description": "A lightweight client-side Crystal PvP decision and training assistant.",
+  "authors": ["CPVP-AI-Bot"],
+  "contact": {},
+  "license": "All-Rights-Reserved",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["gg.cpvpbot.client.CpvpAiBot"]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.1",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
