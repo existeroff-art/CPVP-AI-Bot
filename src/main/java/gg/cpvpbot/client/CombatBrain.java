@@ -164,9 +164,9 @@ public final class CombatBrain {
     private boolean shouldDisengage(Minecraft mc, int reserveTotems) {
         float health = mc.player.getHealth() + mc.player.getAbsorptionAmount();
         boolean offhandReady = mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING);
+        // Hysteresis prevents rapid attack/retreat toggling around a threshold.
+        if (survivalMode) return !(health >= 12.0f && reserveTotems >= 3 && offhandReady);
         if (health <= 6.0f) return true;
-        // With only one or two reserve totems, stop taking explosive trades
-        // once health is pressured; stay aggressive while healthy.
         if (health <= 10.0f && reserveTotems <= 2) return true;
         if (health <= 8.0f && reserveTotems == 0) return true;
         return !offhandReady && health <= 12.0f && reserveTotems <= 1;
@@ -305,19 +305,19 @@ public final class CombatBrain {
         double nx = offset.x / distance;
         double nz = offset.z / distance;
         double forward = distance > 3.2 ? 0.055 : 0.0;
-        if (++strafeTicks >= 12) strafeTicks = 0;
-        double side = strafeTicks < 6 ? 0.035 : -0.035;
+        if (++strafeTicks >= 32) strafeTicks = 0;
+        double side = strafeTicks < 16 ? 0.022 : -0.022;
 
         Vec3 velocity = mc.player.getDeltaMovement();
-        double vx = velocity.x * 0.55 + nx * forward - nz * side;
-        double vz = velocity.z * 0.55 + nz * forward + nx * side;
+        double vx = velocity.x * 0.78 + nx * forward - nz * side;
+        double vz = velocity.z * 0.78 + nz * forward + nx * side;
         double speed = Math.sqrt(vx * vx + vz * vz);
-        if (speed > 0.18) {
-            vx = vx / speed * 0.18;
-            vz = vz / speed * 0.18;
+        if (speed > 0.14) {
+            vx = vx / speed * 0.14;
+            vz = vz / speed * 0.14;
         }
-        // Sprint only on the approach leg; the orbit leg stays controlled.
-        mc.player.setSprinting(distance > 3.6 && forward > 0.0);
+        // Longer orbit phases and stronger damping avoid twitchy, bot-like strafes.
+        mc.player.setSprinting(distance > 3.8 && forward > 0.0);
         mc.player.setDeltaMovement(vx, velocity.y, vz);
     }
 
