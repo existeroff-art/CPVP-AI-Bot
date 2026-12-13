@@ -19,115 +19,224 @@ import net.minecraft.world.phys.Vec3;
 import java.util.Comparator;
 
 /**
- * Client-side CPvP practice controller. Uses normal client interactions and
- * deliberately refuses explosive actions when the local player is too close.
+ * Client-side combat controller for worlds/servers where automated interactions
+ * are explicitly permitted. Uses ordinary client game-mode interactions.
  */
 public final class CombatBrain {
-    private boolean enabled;
-    private int actionCooldown;
-    private int totemCooldown;
+    private static final double TARGET_RANGE = 18.0;
+    private static final double MELEE_RANGE = 3.05;
+    private static final double CRYSTAL_SELF_MIN = 6.5;
+    private static final double CRYSTAL_TARGET_MAX = 5.5;
+    private static final double EXPLOSIVE_SCAN_RANGE = 12.0;
 
-    private static final double TARGET_RANGE_SQ = 18.0 * 18.0;
-    private static final double EXPLOSION_SAFE_DISTANCE = 6.5;
-    private static final double TARGET_EXPLOSION_DISTANCE = 5.5;
+    private boolean enabled;
+    private int meleeCooldown;
+    private int explosiveCooldown;
+    private int totemCooldown;
+    private int crystalComboRemaining;
+    private int crystalWaitTicks;
+    private boolean awaitingCrystal;
+    private BlockPos anchorPlan;
 
     public void toggle(Minecraft mc) {
         enabled = !enabled;
-        if (!enabled) releaseMovement(mc);
         if (mc.player != null) {
             mc.player.displayClientMessage(
                 net.minecraft.network.chat.Component.literal("CPVP AI: " + (enabled ? "ON" : "OFF")), true);
         }
     }
 
-    public boolean isEnabled() { return enabled; }
+    public boolean isEnabled() {
+        return enabled;
+    }
 
     public void tick(Minecraft mc) {
         if (mc.player == null || mc.level == null || mc.gameMode == null) {
             enabled = false;
+            resetSequences();
             return;
         }
+        if (!enabled) return;
 
-        if (actionCooldown > 0) actionCooldown--;
+        if (meleeCooldown > 0) meleeCooldown--;
+        if (explosiveCooldown > 0) explosiveCooldown--;
         if (totemCooldown > 0) totemCooldown--;
 
-        if (!enabled) {
-            releaseMovement(mc);
-            return;
-        }
-
-        // Survival is processed before any offensive action on every tick.
         protectWithTotem(mc);
-
         Player target = selectTarget(mc);
         if (target == null) {
-            releaseMovement(mc);
-            return;
-        }
-
-        boolean emergency = mc.player.getHealth() <= 8.0f;
-        if (emergency) {
-            retreat(mc);
+            resetSequences();
             return;
         }
 
         aimAt(mc, target);
-        moveForSpacing(mc, target);
 
-        if (actionCooldown == 0) {
-            if (crystalAction(mc, target)) actionCooldown = 4;
-            else if (anchorAction(mc, target)) actionCooldown = 5;
+        // Defensive disengage: do not start an explosive sequence at critical health.
+        if (mc.player.getHealth() + mc.player.getAbsorptionAmount() <= 7.0f) {
+            resetSequences();
+            return;
+        }
+
+        attackTarget(mc, target);
+        if (explosiveCooldown == 0) {
+            if (crystalAura(mc, target)) explosiveCooldown = 2;
+            else if (anchorAura(mc, target)) explosiveCooldown = 3;
         }
     }
 
     private Player selectTarget(Minecraft mc) {
         return mc.level.players().stream()
-            .filter(p -> p != mc.player && !p.isSpectator() && p.isAlive())
-            .filter(p -> mc.player.distanceToSqr(p) <= TARGET_RANGE_SQ)
+            .filter(p -> p != mc.player && p.isAlive() && !p.isSpectator())
+            .filter(p -> !p.isCreative() && mc.player.distanceToSqr(p) <= TARGET_RANGE * TARGET_RANGE)
             .min(Comparator.comparingDouble(p -> mc.player.distanceToSqr(p)))
             .orElse(null);
     }
 
-    private void aimAt(Minecraft mc, Player enemy) {
-        Vec3 delta = enemy.getBoundingBox().getCenter().subtract(mc.player.getEyePosition());
-        double horizontal = Math.sqrt(delta.x * delta.x + delta.z * delta.z);
-        float desiredYaw = (float)(Math.toDegrees(Math.atan2(delta.z, delta.x)) - 90.0);
-        float desiredPitch = Mth.clamp(
-            (float)-Math.toDegrees(Math.atan2(delta.y, horizontal)), -89.0f, 89.0f);
+    private void attackTarget(Minecraft mc, Player target) {
+        if (meleeCooldown > 0 || mc.player.distanceTo(target) > MELEE_RANGE) return;
+        if (!mc.player.hasLineOfSight(target)) return;
+        if (mc.player.getAttackStrengthScale(0.5f) < 0.92f) return;
 
-        // Bounded turn per tick avoids the previous instant full-angle snap.
-        float yawStep = Mth.clamp(Mth.wrapDegrees(desiredYaw - mc.player.getYRot()), -12.0f, 12.0f);
-        float pitchStep = Mth.clamp(desiredPitch - mc.player.getXRot(), -9.0f, 9.0f);
-        mc.player.setYRot(mc.player.getYRot() + yawStep);
-        mc.player.setXRot(Mth.clamp(mc.player.getXRot() + pitchStep, -89.0f, 89.0f));
+        mc.gameMode.attack(mc.player, target);
+        mc.player.swing(InteractionHand.MAIN_HAND);
+        meleeCooldown = 1;
     }
 
-    private boolean crystalAction(Minecraft mc, Player enemy) {
-        EndCrystal crystal = mc.level.getEntitiesOfClass(EndCrystal.class,
-                mc.player.getBoundingBox().inflate(6.0),
-                c -> c.isAlive() && mc.player.distanceToSqr(c) <= 36.0)
+    private void aimAt(Minecraft mc, Player target) {
+        Vec3 delta = target.getBoundingBox().getCenter().subtract(mc.player.getEyePosition());
+        double horizontal = Math.sqrt(delta.x * delta.x + delta.z * delta.z);
+        float yaw = (float) (Math.toDegrees(Math.atan2(delta.z, delta.x)) - 90.0);
+        float pitch = Mth.clamp((float) -Math.toDegrees(Math.atan2(delta.y, horizontal)), -88.0f, 88.0f);
+        mc.player.setYRot(mc.player.getYRot()
+            + Mth.clamp(Mth.wrapDegrees(yaw - mc.player.getYRot()), -10.0f, 10.0f));
+        mc.player.setXRot(Mth.clamp(mc.player.getXRot()
+            + Mth.clamp(pitch - mc.player.getXRot(), -8.0f, 8.0f), -88.0f, 88.0f));
+    }
+
+    private boolean crystalAura(Minecraft mc, Player target) {
+        EndCrystal crystal = mc.level.getEntitiesOfClass(
+                EndCrystal.class, mc.player.getBoundingBox().inflate(EXPLOSIVE_SCAN_RANGE),
+                e -> e.isAlive() && target.distanceTo(e) <= CRYSTAL_TARGET_MAX
+                    && mc.player.distanceTo(e) >= CRYSTAL_SELF_MIN)
             .stream()
-            .min(Comparator.comparingDouble(c -> mc.player.distanceToSqr(c)))
+            .min(Comparator.comparingDouble(e -> target.distanceToSqr(e)))
             .orElse(null);
 
-        if (crystal != null) {
-            double selfDistance = mc.player.distanceTo(crystal);
-            double targetDistance = enemy.distanceTo(crystal);
-            if (selfDistance < EXPLOSION_SAFE_DISTANCE
-                    || targetDistance > TARGET_EXPLOSION_DISTANCE
-                    || !mc.player.hasLineOfSight(crystal)) return false;
+        if (awaitingCrystal) {
+            if (crystal != null && mc.player.hasLineOfSight(crystal)) {
+                mc.gameMode.attack(mc.player, crystal);
+                mc.player.swing(InteractionHand.MAIN_HAND);
+                awaitingCrystal = false;
+                crystalWaitTicks = 0;
+                crystalComboRemaining--;
+                return true;
+            }
+            if (crystalWaitTicks-- > 0) return true;
+            awaitingCrystal = false;
+            crystalComboRemaining = 0;
+            return false;
+        }
 
+        if (crystal != null) {
+            if (!mc.player.hasLineOfSight(crystal)) return false;
             mc.gameMode.attack(mc.player, crystal);
             mc.player.swing(InteractionHand.MAIN_HAND);
             return true;
         }
 
-        if (!mc.player.getMainHandItem().is(Items.END_CRYSTAL)) return false;
-        BlockPos base = findSafeCrystalBase(mc, enemy);
-        if (base == null) return false;
+        if (crystalComboRemaining == 0) crystalComboRemaining = 2;
+        int crystalSlot = findHotbarItem(mc, Items.END_CRYSTAL);
+        if (crystalSlot < 0) {
+            crystalComboRemaining = 0;
+            return false;
+        }
+
+        BlockPos base = findCrystalBase(mc, target);
+        if (base == null) {
+            crystalComboRemaining = 0;
+            return false;
+        }
+        selectSlot(mc, crystalSlot);
 
         BlockHitResult hit = new BlockHitResult(
-            Vec3.atCenterOf(base).add(0, 0.5, 0), Direction.UP, base, false);
+            Vec3.atCenterOf(base).add(0.0, 0.5, 0.0), Direction.UP, base, false);
+        InteractionResult result = mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
+        if (!result.consumesAction()) return false;
+
+        mc.player.swing(InteractionHand.MAIN_HAND);
+        awaitingCrystal = true;
+        crystalWaitTicks = 8;
+        return true;
+    }
+
+    private BlockPos findCrystalBase(Minecraft mc, Player target) {
+        BlockPos center = target.blockPosition();
+        BlockPos best = null;
+        double bestScore = Double.MAX_VALUE;
+        for (BlockPos mutable : BlockPos.betweenClosed(
+                center.offset(-3, -2, -3), center.offset(3, 2, 3))) {
+            BlockPos pos = mutable.immutable();
+            if (!(mc.level.getBlockState(pos).is(Blocks.OBSIDIAN)
+                    || mc.level.getBlockState(pos).is(Blocks.BEDROCK))) continue;
+            if (!mc.level.getBlockState(pos.above()).isAir()
+                    || !mc.level.getBlockState(pos.above(2)).isAir()) continue;
+
+            Vec3 explosion = Vec3.atCenterOf(pos).add(0.0, 1.0, 0.0);
+            double selfDistance = mc.player.position().distanceTo(explosion);
+            double targetDistance = target.position().distanceTo(explosion);
+            if (selfDistance < CRYSTAL_SELF_MIN || targetDistance > CRYSTAL_TARGET_MAX) continue;
+
+            double score = targetDistance + selfDistance * 0.12;
+            if (score < bestScore) {
+                bestScore = score;
+                best = pos;
+            }
+        }
+        return best;
+    }
+
+    private boolean anchorAura(Minecraft mc, Player target) {
+        if (mc.level.dimension() == Level.OVERWORLD) {
+            anchorPlan = null;
+            return false;
+        }
+
+        BlockPos anchor = findAnchor(mc, target);
+        if (anchor == null) {
+            int anchorSlot = findHotbarItem(mc, Items.RESPAWN_ANCHOR);
+            if (anchorSlot < 0) return false;
+            BlockPos placePos = findAnchorPlacement(mc, target);
+            if (placePos == null) return false;
+            selectSlot(mc, anchorSlot);
+            BlockHitResult placeHit = new BlockHitResult(
+                Vec3.atCenterOf(placePos.below()).add(0.0, 0.5, 0.0),
+                Direction.UP, placePos.below(), false);
+            InteractionResult placed = mc.gameMode.useItemOn(
+                mc.player, InteractionHand.MAIN_HAND, placeHit);
+            if (placed.consumesAction()) {
+                anchorPlan = placePos;
+                mc.player.swing(InteractionHand.MAIN_HAND);
+                return true;
+            }
+            return false;
+        }
+
+        Vec3 blast = Vec3.atCenterOf(anchor);
+        if (mc.player.position().distanceTo(blast) < CRYSTAL_SELF_MIN
+                || target.position().distanceTo(blast) > CRYSTAL_TARGET_MAX) return false;
+
+        int charge = mc.level.getBlockState(anchor).getValue(RespawnAnchorBlock.CHARGE);
+        if (charge < 4) {
+            int glowstoneSlot = findHotbarItem(mc, Items.GLOWSTONE);
+            if (glowstoneSlot < 0) return false;
+            selectSlot(mc, glowstoneSlot);
+        } else {
+            int safeSlot = findNonExplosiveHotbarSlot(mc);
+            if (safeSlot < 0) return false;
+            selectSlot(mc, safeSlot);
+        }
+
+        BlockHitResult hit = new BlockHitResult(blast, Direction.UP, anchor, false);
         InteractionResult result = mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
         if (result.consumesAction()) {
             mc.player.swing(InteractionHand.MAIN_HAND);
@@ -136,100 +245,82 @@ public final class CombatBrain {
         return false;
     }
 
-    private BlockPos findSafeCrystalBase(Minecraft mc, Player enemy) {
-        BlockPos center = enemy.blockPosition();
+    private BlockPos findAnchor(Minecraft mc, Player target) {
+        BlockPos center = target.blockPosition();
         BlockPos best = null;
-        double bestScore = Double.MAX_VALUE;
-
-        for (BlockPos pos : BlockPos.betweenClosed(
+        double bestDistance = Double.MAX_VALUE;
+        for (BlockPos mutable : BlockPos.betweenClosed(
                 center.offset(-3, -2, -3), center.offset(3, 2, 3))) {
-            if (!(mc.level.getBlockState(pos).is(Blocks.OBSIDIAN)
-                    || mc.level.getBlockState(pos).is(Blocks.BEDROCK))) continue;
-            if (!mc.level.getBlockState(pos.above()).isAir()
-                    || !mc.level.getBlockState(pos.above(2)).isAir()) continue;
-
-            Vec3 explosion = Vec3.atCenterOf(pos).add(0, 1.0, 0);
-            double selfDistance = mc.player.position().distanceTo(explosion);
-            double targetDistance = enemy.position().distanceTo(explosion);
-            if (selfDistance < EXPLOSION_SAFE_DISTANCE
-                    || targetDistance > TARGET_EXPLOSION_DISTANCE) continue;
-
-            double score = targetDistance + selfDistance * 0.15;
-            if (score < bestScore) {
-                bestScore = score;
-                best = pos.immutable();
+            BlockPos pos = mutable.immutable();
+            if (!mc.level.getBlockState(pos).is(Blocks.RESPAWN_ANCHOR)) continue;
+            double distance = target.distanceToSqr(Vec3.atCenterOf(pos));
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = pos;
             }
         }
         return best;
     }
 
-    private boolean anchorAction(Minecraft mc, Player enemy) {
-        if (mc.level.dimension() == Level.OVERWORLD) return false;
-
-        BlockPos center = enemy.blockPosition();
-        for (BlockPos pos : BlockPos.betweenClosed(
-                center.offset(-3, -2, -3), center.offset(3, 2, 3))) {
-            if (!mc.level.getBlockState(pos).is(Blocks.RESPAWN_ANCHOR)) continue;
-            if (mc.level.getBlockState(pos).getValue(RespawnAnchorBlock.CHARGE) <= 0) continue;
-            if (mc.player.getMainHandItem().is(Items.GLOWSTONE)) continue;
-
-            Vec3 explosion = Vec3.atCenterOf(pos);
-            if (mc.player.position().distanceTo(explosion) < EXPLOSION_SAFE_DISTANCE) continue;
-            if (enemy.position().distanceTo(explosion) > TARGET_EXPLOSION_DISTANCE) continue;
-
-            BlockHitResult hit = new BlockHitResult(explosion, Direction.UP, pos, false);
-            InteractionResult result = mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
-            if (result.consumesAction()) {
-                mc.player.swing(InteractionHand.MAIN_HAND);
-                return true;
-            }
+    private BlockPos findAnchorPlacement(Minecraft mc, Player target) {
+        BlockPos center = target.blockPosition();
+        for (BlockPos mutable : BlockPos.betweenClosed(
+                center.offset(-2, -1, -2), center.offset(2, 1, 2))) {
+            BlockPos pos = mutable.immutable();
+            if (!mc.level.getBlockState(pos).isAir()) continue;
+            if (!mc.level.getBlockState(pos.below()).isSolid()) continue;
+            Vec3 blast = Vec3.atCenterOf(pos);
+            if (mc.player.position().distanceTo(blast) < CRYSTAL_SELF_MIN
+                    || target.position().distanceTo(blast) > CRYSTAL_TARGET_MAX) continue;
+            return pos;
         }
-        return false;
+        return null;
+    }
+
+    private int findHotbarItem(Minecraft mc, net.minecraft.world.item.Item item) {
+        for (int slot = 0; slot < 9; slot++) {
+            if (mc.player.getInventory().getItem(slot).is(item)) return slot;
+        }
+        return -1;
+    }
+
+    private int findNonExplosiveHotbarSlot(Minecraft mc) {
+        for (int slot = 0; slot < 9; slot++) {
+            if (!mc.player.getInventory().getItem(slot).isEmpty()
+                    && !mc.player.getInventory().getItem(slot).is(Items.RESPAWN_ANCHOR)
+                    && !mc.player.getInventory().getItem(slot).is(Items.GLOWSTONE)) return slot;
+        }
+        return -1;
+    }
+
+    private void selectSlot(Minecraft mc, int slot) {
+        mc.player.getInventory().setSelectedSlot(slot);
     }
 
     private void protectWithTotem(Minecraft mc) {
         if (totemCooldown > 0 || mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) return;
-
-        for (int inventorySlot = 0; inventorySlot < 36; inventorySlot++) {
-            if (!mc.player.getInventory().getItem(inventorySlot).is(Items.TOTEM_OF_UNDYING)) continue;
-
-            if (inventorySlot < 9) {
-                // Offhand menu slot 45 swapped with hotbar button 0..8.
+        for (int slot = 0; slot < 36; slot++) {
+            if (!mc.player.getInventory().getItem(slot).is(Items.TOTEM_OF_UNDYING)) continue;
+            if (slot < 9) {
                 mc.gameMode.handleInventoryMouseClick(
-                    mc.player.containerMenu.containerId, 45, inventorySlot, ClickType.SWAP, mc.player);
+                    mc.player.containerMenu.containerId, 45, slot, ClickType.SWAP, mc.player);
             } else {
-                // Main inventory menu slots 9..35: exchange cursor stack with offhand.
                 mc.gameMode.handleInventoryMouseClick(
-                    mc.player.containerMenu.containerId, inventorySlot, 0, ClickType.PICKUP, mc.player);
+                    mc.player.containerMenu.containerId, slot, 0, ClickType.PICKUP, mc.player);
                 mc.gameMode.handleInventoryMouseClick(
                     mc.player.containerMenu.containerId, 45, 0, ClickType.PICKUP, mc.player);
                 mc.gameMode.handleInventoryMouseClick(
-                    mc.player.containerMenu.containerId, inventorySlot, 0, ClickType.PICKUP, mc.player);
+                    mc.player.containerMenu.containerId, slot, 0, ClickType.PICKUP, mc.player);
             }
-            totemCooldown = 15;
+            totemCooldown = 12;
             return;
         }
     }
 
-    private void moveForSpacing(Minecraft mc, Player enemy) {
-        double distance = mc.player.distanceTo(enemy);
-        mc.options.keySprint.setDown(distance > 4.0 && mc.player.getFoodData().getFoodLevel() > 6);
-        mc.options.keyLeft.setDown(distance < 2.8);
-        mc.options.keyRight.setDown(distance >= 2.8 && distance < 4.2);
-        mc.options.keyDown.setDown(false);
-    }
-
-    private void retreat(Minecraft mc) {
-        mc.options.keySprint.setDown(mc.player.getFoodData().getFoodLevel() > 6);
-        mc.options.keyDown.setDown(true);
-        mc.options.keyLeft.setDown(false);
-        mc.options.keyRight.setDown(false);
-    }
-
-    private void releaseMovement(Minecraft mc) {
-        mc.options.keySprint.setDown(false);
-        mc.options.keyLeft.setDown(false);
-        mc.options.keyRight.setDown(false);
-        mc.options.keyDown.setDown(false);
+    private void resetSequences() {
+        crystalComboRemaining = 0;
+        awaitingCrystal = false;
+        crystalWaitTicks = 0;
+        anchorPlan = null;
     }
 }
