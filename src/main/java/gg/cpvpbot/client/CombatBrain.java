@@ -34,7 +34,8 @@ public final class CombatBrain {
     private int explosiveCooldown;
     private int totemCooldown;
     private int crystalComboRemaining;
-    private BlockPos lastCrystalBase;
+    private int crystalWaitTicks;
+    private boolean awaitingCrystal;
     private BlockPos anchorPlan;
 
     public void toggle(Minecraft mc) {
@@ -121,14 +122,29 @@ public final class CombatBrain {
             .min(Comparator.comparingDouble(e -> target.distanceToSqr(e)))
             .orElse(null);
 
+        if (awaitingCrystal) {
+            if (crystal != null && mc.player.hasLineOfSight(crystal)) {
+                mc.gameMode.attack(mc.player, crystal);
+                mc.player.swing(InteractionHand.MAIN_HAND);
+                awaitingCrystal = false;
+                crystalWaitTicks = 0;
+                crystalComboRemaining--;
+                return true;
+            }
+            if (crystalWaitTicks-- > 0) return true;
+            awaitingCrystal = false;
+            crystalComboRemaining = 0;
+            return false;
+        }
+
         if (crystal != null) {
             if (!mc.player.hasLineOfSight(crystal)) return false;
             mc.gameMode.attack(mc.player, crystal);
             mc.player.swing(InteractionHand.MAIN_HAND);
-            if (crystalComboRemaining > 0) crystalComboRemaining--;
             return true;
         }
 
+        if (crystalComboRemaining == 0) crystalComboRemaining = 2;
         int crystalSlot = findHotbarItem(mc, Items.END_CRYSTAL);
         if (crystalSlot < 0) {
             crystalComboRemaining = 0;
@@ -136,7 +152,10 @@ public final class CombatBrain {
         }
 
         BlockPos base = findCrystalBase(mc, target);
-        if (base == null) return false;
+        if (base == null) {
+            crystalComboRemaining = 0;
+            return false;
+        }
         selectSlot(mc, crystalSlot);
 
         BlockHitResult hit = new BlockHitResult(
@@ -145,9 +164,8 @@ public final class CombatBrain {
         if (!result.consumesAction()) return false;
 
         mc.player.swing(InteractionHand.MAIN_HAND);
-        lastCrystalBase = base;
-        // Two rapid place/break cycles form the configurable D-tap-style follow-up.
-        if (crystalComboRemaining == 0) crystalComboRemaining = 2;
+        awaitingCrystal = true;
+        crystalWaitTicks = 8;
         return true;
     }
 
@@ -229,12 +247,19 @@ public final class CombatBrain {
 
     private BlockPos findAnchor(Minecraft mc, Player target) {
         BlockPos center = target.blockPosition();
-        return BlockPos.betweenClosed(center.offset(-3, -2, -3), center.offset(3, 2, 3))
-            .stream()
-            .filter(pos -> mc.level.getBlockState(pos).is(Blocks.RESPAWN_ANCHOR))
-            .map(BlockPos::immutable)
-            .min(Comparator.comparingDouble(pos -> target.distanceToSqr(Vec3.atCenterOf(pos))))
-            .orElse(null);
+        BlockPos best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (BlockPos mutable : BlockPos.betweenClosed(
+                center.offset(-3, -2, -3), center.offset(3, 2, 3))) {
+            BlockPos pos = mutable.immutable();
+            if (!mc.level.getBlockState(pos).is(Blocks.RESPAWN_ANCHOR)) continue;
+            double distance = target.distanceToSqr(Vec3.atCenterOf(pos));
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = pos;
+            }
+        }
+        return best;
     }
 
     private BlockPos findAnchorPlacement(Minecraft mc, Player target) {
@@ -294,7 +319,8 @@ public final class CombatBrain {
 
     private void resetSequences() {
         crystalComboRemaining = 0;
-        lastCrystalBase = null;
+        awaitingCrystal = false;
+        crystalWaitTicks = 0;
         anchorPlan = null;
     }
 }
