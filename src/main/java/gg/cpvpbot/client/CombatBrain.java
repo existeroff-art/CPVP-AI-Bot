@@ -252,10 +252,14 @@ public final class CombatBrain {
         }
 
         int currentCount = countPearls(mc);
-        // If the server consumed a pearl but teleport is still pending, keep waiting.
-        if (currentCount < pearlStartCount && pearlPendingTicks <= 60) return;
+        // A consumed pearl may be held by a server combat-tag timer. Give it a
+        // much longer observation window than a locally rejected use request.
+        boolean serverConsumedPearl = currentCount < pearlStartCount;
+        int timeout = serverConsumedPearl
+            ? Math.max(100, Math.min(200, pearlObservedLatency * 4 + 60))
+            : 30;
+        if (serverConsumedPearl && pearlPendingTicks <= timeout) return;
 
-        int timeout = Math.max(20, Math.min(60, pearlObservedLatency + 12));
         if (pearlPendingTicks > timeout) {
             pearlPending = false;
             pearlPendingTicks = 0;
