@@ -1,0 +1,9 @@
+{
+  "category.cpvp_ai_bot": "CPVP AI Bot",
+  "key.cpvp_ai_bot.toggle": "Toggle CPVP AI",
+  "key.cpvp_ai_bot.crystal": "Toggle Auto Crystal",
+  "key.cpvp_ai_bot.anchor": "Toggle Anchor Aura",
+  "key.cpvp_ai_bot.totem": "Toggle Auto Totem",
+  "key.cpvp_ai_bot.aim": "Toggle Aim Assist",
+  "key.cpvp_ai_bot.movement": "Toggle Movement Assist"
+}
