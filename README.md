@@ -35,3 +35,18 @@ gradle build --no-daemon
 ```
 
 The remapped mod JAR is in `build/libs/`. GitHub Actions uploads the JAR as a workflow artifact.
+
+
+## v0.11.0 combat brain upgrade
+
+- Threat-aware target scoring considers distance, visible line of sight, target health, armor, and dangerous held items.
+- Predictive aim leads moving targets using their observed velocity, with a faster but bounded rotation response.
+- Low-health / low-totem reserve mode stops explosive aggression and prioritizes retreat movement.
+- Totem refill uses the vanilla player inventory menu SWAP action without opening the inventory screen, then verifies the offhand before retrying.
+- Pearl policy now treats low reserves as part of its escape decision and suppresses offensive pearls during survival mode.
+
+## Still requires live validation
+
+- Crystal placement, crystal break timing, anchor stages, and D-tap behavior require controlled in-game testing. The current controller does not claim a complete blast-damage simulator or reliable server-side totem-pop detection.
+- Server-specific combat-tag pearl delays cannot be predicted from the client alone.
+- Use only on servers where combat automation is permitted. No anti-cheat bypass, reach extension, packet spoofing, or stealth behavior is included.
