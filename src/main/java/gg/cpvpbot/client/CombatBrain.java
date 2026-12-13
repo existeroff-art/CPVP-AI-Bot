@@ -52,6 +52,13 @@ public final class CombatBrain {
     private BlockPos pendingCrystalBase;
     private BlockPos pendingAnchor;
     private int anchorStage;
+    private boolean pearlPending;
+    private int pearlPendingTicks;
+    private int pearlRetryDelay;
+    private int pearlRetryTicks;
+    private int pearlObservedLatency = 8;
+    private Vec3 pearlStartPosition;
+    private int pearlStartCount;
 
     public void toggle(Minecraft mc) {
         enabled = !enabled;
@@ -76,13 +83,13 @@ public final class CombatBrain {
 
         if (meleeCooldown > 0) meleeCooldown--;
         if (explosiveCooldown > 0) explosiveCooldown--;
-        if (totemCooldown > 0) totemCooldown--;
         if (totemVerifyTicks > 0) totemVerifyTicks--;
         if (targetLockTicks > 0) targetLockTicks--;
         if (hudTicks > 0) hudTicks--;
 
         // Survival logic must continue even when no opponent is currently targetable.
         protectWithTotem(mc);
+        updatePearlState(mc);
         if (mc.screen != null) return;
 
         Player target = selectTarget(mc);
@@ -94,6 +101,7 @@ public final class CombatBrain {
         aimAt(mc, target);
         movementAssist(mc, target);
         updateHud(mc, target);
+        tryAutomaticPearl(mc, target);
 
         // Avoid initiating explosive trades when already in a critical state.
         if (mc.player.getHealth() + mc.player.getAbsorptionAmount() <= 6.0f) {
@@ -217,6 +225,91 @@ public final class CombatBrain {
         }
         mc.player.setSprinting(distance > 3.2);
         mc.player.setDeltaMovement(vx, velocity.y, vz);
+    }
+
+
+    /**
+     * Tracks whether a pearl actually moved the player. Server-side combat tags
+     * and custom pearl delays are learned from observed response time; the client
+     * never assumes that a local use request means the server accepted it.
+     */
+    private void updatePearlState(Minecraft mc) {
+        if (pearlRetryTicks > 0) pearlRetryTicks--;
+        if (!pearlPending || mc.player == null) return;
+
+        pearlPendingTicks++;
+        double moved = pearlStartPosition == null ? 0.0
+            : mc.player.position().distanceTo(pearlStartPosition);
+        if (moved >= 2.5) {
+            pearlObservedLatency = Math.max(1,
+                Math.min(60, (pearlObservedLatency * 3 + pearlPendingTicks) / 4));
+            pearlPending = false;
+            pearlPendingTicks = 0;
+            pearlRetryDelay = 0;
+            pearlRetryTicks = 0;
+            pearlStartPosition = null;
+            return;
+        }
+
+        int currentCount = countPearls(mc);
+        // If the server consumed a pearl but teleport is still pending, keep waiting.
+        if (currentCount < pearlStartCount && pearlPendingTicks <= 60) return;
+
+        int timeout = Math.max(20, Math.min(60, pearlObservedLatency + 12));
+        if (pearlPendingTicks > timeout) {
+            pearlPending = false;
+            pearlPendingTicks = 0;
+            pearlStartPosition = null;
+            pearlRetryDelay = Math.min(40, pearlRetryDelay == 0 ? 4 : pearlRetryDelay * 2);
+            pearlRetryTicks = pearlRetryDelay;
+        }
+    }
+
+    private void tryAutomaticPearl(Minecraft mc, Player target) {
+        if (pearlPending || pearlRetryTicks > 0
+                || mc.player.getCooldowns().isOnCooldown(Items.ENDER_PEARL)
+                || !mc.player.hasLineOfSight(target)) return;
+
+        double distance = mc.player.distanceTo(target);
+        float health = mc.player.getHealth() + mc.player.getAbsorptionAmount();
+        boolean escape = health <= 8.0f && distance <= 9.0;
+        boolean engage = health > 10.0f && distance >= 7.0 && distance <= 12.0;
+        if (!escape && !engage) return;
+
+        int pearlSlot = findHotbarItem(mc, Items.ENDER_PEARL);
+        if (pearlSlot < 0) return;
+
+        selectSlot(mc, pearlSlot);
+        if (escape) {
+            Vec3 away = mc.player.position().subtract(target.position());
+            float yaw = (float) (Math.toDegrees(Math.atan2(away.z, away.x)) - 90.0);
+            mc.player.setYRot(yaw);
+            mc.player.setXRot(28.0f);
+        } else {
+            // Offensive pearl follows the already-updated target aim; no reach or
+            // projectile manipulation is used.
+            aimAt(mc, target);
+        }
+
+        int before = countPearls(mc);
+        InteractionResult result = mc.gameMode.useItem(mc.player, InteractionHand.MAIN_HAND);
+        if (!result.consumesAction()) return;
+
+        mc.player.swing(InteractionHand.MAIN_HAND);
+        pearlStartPosition = mc.player.position();
+        pearlStartCount = before;
+        pearlPendingTicks = 0;
+        pearlPending = true;
+    }
+
+    private int countPearls(Minecraft mc) {
+        int count = mc.player.getOffhandItem().is(Items.ENDER_PEARL)
+            ? mc.player.getOffhandItem().getCount() : 0;
+        for (int slot = 0; slot < 36; slot++) {
+            var stack = mc.player.getInventory().getItem(slot);
+            if (stack.is(Items.ENDER_PEARL)) count += stack.getCount();
+        }
+        return count;
     }
 
     private boolean crystalAura(Minecraft mc, Player target) {
@@ -501,13 +594,11 @@ public final class CombatBrain {
             }
             if (totemRetryCount >= 3) {
                 closeTotemInventory(mc);
-                totemCooldown = 2;
+                // Retry on the next client tick; never add an artificial cooldown.
                 totemRetryCount = 0;
                 return;
             }
         }
-        if (totemCooldown > 0) return;
-
         int inventorySlot = findInventoryTotem(mc);
         if (inventorySlot < 0) {
             closeTotemInventory(mc);
@@ -527,7 +618,6 @@ public final class CombatBrain {
             mc.player.containerMenu.containerId, menuSlot, 40, ClickType.SWAP, mc.player);
         totemSwapPending = true;
         totemVerifyTicks = 1;
-        totemCooldown = 1;
         totemRetryCount++;
     }
 
@@ -573,5 +663,10 @@ public final class CombatBrain {
         totemVerifyTicks = 0;
         totemRetryCount = 0;
         totemCooldown = 0;
+        pearlPending = false;
+        pearlPendingTicks = 0;
+        pearlRetryDelay = 0;
+        pearlRetryTicks = 0;
+        pearlStartPosition = null;
     }
 }
