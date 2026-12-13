@@ -9,6 +9,8 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.InventoryMenu;
+import java.util.UUID;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -33,6 +35,12 @@ public final class CombatBrain {
     private int meleeCooldown;
     private int explosiveCooldown;
     private int totemCooldown;
+    private int totemVerifyTicks;
+    private boolean totemSwapPending;
+    private int totemRetryCount;
+    private UUID lockedTargetId;
+    private int targetLockTicks;
+    private int hudTicks;
     private int crystalComboRemaining;
     private int crystalWaitTicks;
     private boolean awaitingCrystal;
@@ -61,6 +69,9 @@ public final class CombatBrain {
         if (meleeCooldown > 0) meleeCooldown--;
         if (explosiveCooldown > 0) explosiveCooldown--;
         if (totemCooldown > 0) totemCooldown--;
+        if (totemVerifyTicks > 0) totemVerifyTicks--;
+        if (targetLockTicks > 0) targetLockTicks--;
+        if (hudTicks > 0) hudTicks--;
 
         protectWithTotem(mc);
         Player target = selectTarget(mc);
@@ -70,6 +81,7 @@ public final class CombatBrain {
         }
 
         aimAt(mc, target);
+        updateHud(mc, target);
 
         // Defensive disengage: do not start an explosive sequence at critical health.
         if (mc.player.getHealth() + mc.player.getAbsorptionAmount() <= 7.0f) {
@@ -85,11 +97,44 @@ public final class CombatBrain {
     }
 
     private Player selectTarget(Minecraft mc) {
-        return mc.level.players().stream()
-            .filter(p -> p != mc.player && p.isAlive() && !p.isSpectator())
-            .filter(p -> !p.isCreative() && mc.player.distanceToSqr(p) <= TARGET_RANGE * TARGET_RANGE)
+        // Keep the current opponent briefly to avoid target flicker when two
+        // players cross paths. Drop the lock immediately if the target is invalid.
+        if (lockedTargetId != null) {
+            Player locked = mc.level.players().stream()
+                .filter(p -> p.getUUID().equals(lockedTargetId))
+                .findFirst().orElse(null);
+            if (isValidTarget(mc, locked)) {
+                if (targetLockTicks > 0) return locked;
+            } else {
+                lockedTargetId = null;
+                targetLockTicks = 0;
+            }
+        }
+
+        Player next = mc.level.players().stream()
+            .filter(p -> isValidTarget(mc, p))
             .min(Comparator.comparingDouble(p -> mc.player.distanceToSqr(p)))
             .orElse(null);
+        lockedTargetId = next == null ? null : next.getUUID();
+        targetLockTicks = next == null ? 0 : 12;
+        return next;
+    }
+
+    private boolean isValidTarget(Minecraft mc, Player player) {
+        return player != null && player != mc.player && player.isAlive()
+            && !player.isSpectator() && !player.isCreative()
+            && mc.player.distanceToSqr(player) <= TARGET_RANGE * TARGET_RANGE;
+    }
+
+    private void updateHud(Minecraft mc, Player target) {
+        if (hudTicks > 0) return;
+        String totem = mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING) ? "READY" : "MISSING";
+        String line = "CPVP AI | " + target.getGameProfile().getName()
+            + " | " + Math.round(target.getHealth() + target.getAbsorptionAmount())
+            + "hp | Totem: " + totem;
+        mc.player.displayClientMessage(
+            net.minecraft.network.chat.Component.literal(line), true);
+        hudTicks = 20;
     }
 
     private void attackTarget(Minecraft mc, Player target) {
@@ -297,24 +342,55 @@ public final class CombatBrain {
         mc.player.getInventory().setSelectedSlot(slot);
     }
 
+    /**
+     * Reserve-totem controller. Uses one player-inventory SWAP action, verifies
+     * the resulting offhand state, and backs off instead of flooding clicks.
+     */
     private void protectWithTotem(Minecraft mc) {
-        if (totemCooldown > 0 || mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) return;
-        for (int slot = 0; slot < 36; slot++) {
-            if (!mc.player.getInventory().getItem(slot).is(Items.TOTEM_OF_UNDYING)) continue;
-            if (slot < 9) {
-                mc.gameMode.handleInventoryMouseClick(
-                    mc.player.containerMenu.containerId, 45, slot, ClickType.SWAP, mc.player);
-            } else {
-                mc.gameMode.handleInventoryMouseClick(
-                    mc.player.containerMenu.containerId, slot, 0, ClickType.PICKUP, mc.player);
-                mc.gameMode.handleInventoryMouseClick(
-                    mc.player.containerMenu.containerId, 45, 0, ClickType.PICKUP, mc.player);
-                mc.gameMode.handleInventoryMouseClick(
-                    mc.player.containerMenu.containerId, slot, 0, ClickType.PICKUP, mc.player);
-            }
-            totemCooldown = 12;
+        if (mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) {
+            totemSwapPending = false;
+            totemRetryCount = 0;
             return;
         }
+        // Never send player-menu slot clicks while another container is open.
+        if (mc.screen != null || !(mc.player.containerMenu instanceof InventoryMenu)) return;
+
+        if (totemSwapPending) {
+            if (totemVerifyTicks > 0) return;
+            totemSwapPending = false;
+            if (mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) {
+                totemRetryCount = 0;
+                return;
+            }
+            if (totemRetryCount >= 3) {
+                totemCooldown = 30;
+                totemRetryCount = 0;
+                return;
+            }
+        }
+        if (totemCooldown > 0) return;
+
+        int invSlot = findInventoryTotem(mc);
+        if (invSlot < 0) return;
+        int menuSlot = invSlot < 9 ? 36 + invSlot : invSlot;
+        mc.gameMode.handleInventoryMouseClick(
+            mc.player.containerMenu.containerId, menuSlot, 40, ClickType.SWAP, mc.player);
+
+        totemSwapPending = true;
+        totemVerifyTicks = 5;
+        totemCooldown = 8;
+        totemRetryCount++;
+    }
+
+    private int findInventoryTotem(Minecraft mc) {
+        // Prefer hotbar reserve stacks, then main inventory.
+        for (int slot = 0; slot < 9; slot++) {
+            if (mc.player.getInventory().getItem(slot).is(Items.TOTEM_OF_UNDYING)) return slot;
+        }
+        for (int slot = 9; slot < 36; slot++) {
+            if (mc.player.getInventory().getItem(slot).is(Items.TOTEM_OF_UNDYING)) return slot;
+        }
+        return -1;
     }
 
     private void resetSequences() {
@@ -322,5 +398,10 @@ public final class CombatBrain {
         awaitingCrystal = false;
         crystalWaitTicks = 0;
         anchorPlan = null;
+        lockedTargetId = null;
+        targetLockTicks = 0;
+        totemSwapPending = false;
+        totemVerifyTicks = 0;
+        totemRetryCount = 0;
     }
 }
