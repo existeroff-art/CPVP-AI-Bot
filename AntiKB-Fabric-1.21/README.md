@@ -17,3 +17,5 @@ Requires JDK 21. From this directory:
 gradle --no-daemon clean build
 ```
 The remapped mod JAR is expected at `build/libs/anti-kb-1.0.0.jar`.
+
+CI: GitHub Actions builds this project from the `antikb-fabric-1.21-build` branch and uploads the JAR as the `AntiKB-Fabric-1.21` artifact.
