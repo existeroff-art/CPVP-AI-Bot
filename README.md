@@ -61,3 +61,13 @@ The remapped mod JAR is in `build/libs/`. GitHub Actions uploads the JAR as a wo
 - Auto-mend remains intentionally out of scope for this release.
 
 All visuals use a small fixed particle count; no shaders, animated textures, or expensive screen effects are added. Live testing is still required for combat behavior, inventory synchronization, and target feedback.
+
+
+## v0.13.0 tactical refinement
+
+- Target locking now has score hysteresis so small distance/visibility fluctuations do not constantly switch opponents.
+- Aim correction is more gradual and bounded to reduce abrupt camera snaps.
+- Melee waits for the vanilla attack cooldown before selecting a sword, reducing hotbar contention with crystal/anchor actions.
+- Escape pearls now aim slightly upward; the previous downward pitch could drop the pearl close to the player.
+- Pearl throws are suppressed while using an item or riding.
+- These are client-side heuristics. Pearl landing, server inventory sync, explosive damage and combat timing still require live testing.
