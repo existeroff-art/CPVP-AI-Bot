@@ -149,15 +149,33 @@ public final class CombatBrain {
         return next;
     }
 
+    /**
+     * Lower scores are higher priority. The score combines immediate threat,
+     * finishing opportunity and relative movement instead of distance alone.
+     */
     private double targetScore(Minecraft mc, Player target) {
-        double distance = mc.player.distanceTo(target);
+        Player self = mc.player;
+        Vec3 relative = target.position().subtract(self.position());
+        double distance = Math.max(0.1, relative.length());
         double health = target.getHealth() + target.getAbsorptionAmount();
         double armor = target.getArmorValue();
-        double score = distance * 3.0 + health * 0.65 + armor * 0.8;
+
+        Vec3 relativeVelocity = target.getDeltaMovement().subtract(self.getDeltaMovement());
+        double closingSpeed = -(relative.x * relativeVelocity.x
+            + relative.y * relativeVelocity.y + relative.z * relativeVelocity.z) / distance;
+        closingSpeed = Mth.clamp((float) closingSpeed, -0.8f, 0.8f);
+
+        double score = distance * 2.4 + health * 0.48 + armor * 0.58;
+        score -= closingSpeed * 2.2;
+
         var held = target.getMainHandItem();
         if (held.is(Items.END_CRYSTAL) || held.is(Items.RESPAWN_ANCHOR)
-                || held.is(Items.TNT) || held.is(Items.END_ROD)) score -= 3.0;
-        if (mc.player.hasLineOfSight(target)) score -= 1.5;
+                || held.is(Items.TNT) || held.is(Items.END_ROD)) score -= 4.5;
+        if (target.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) score += 0.35;
+        if (health <= 4.0) score -= 2.0;
+        if (self.hasLineOfSight(target)) score -= 1.8;
+        else score += 1.25;
+
         return score;
     }
 
@@ -533,7 +551,11 @@ public final class CombatBrain {
             Vec3 hit = Vec3.atCenterOf(pos).add(0.0, 1.0, 0.0);
             double selfDistance = mc.player.position().distanceTo(hit);
             double targetDistance = target.position().distanceTo(hit);
+            // Prefer bases that are meaningfully closer to the opponent than
+            // to us. This is a conservative distance heuristic, not a full
+            // explosion-exposure simulation.
             if (selfDistance < CRYSTAL_SELF_MIN || targetDistance > EXPLOSIVE_TARGET_MAX
+                    || selfDistance < targetDistance + 0.75
                     || !withinBlockReach(mc, hit)) continue;
             double score = targetDistance + selfDistance * 0.08;
             if (score < bestScore) {
@@ -653,6 +675,8 @@ public final class CombatBrain {
             .filter(pos -> mc.level.getBlockState(pos.below()).isSolid())
             .filter(pos -> mc.level.getBlockState(pos.above()).isAir())
             .filter(pos -> mc.player.position().distanceTo(Vec3.atCenterOf(pos)) >= 5.0)
+            .filter(pos -> mc.player.position().distanceTo(Vec3.atCenterOf(pos))
+                >= target.position().distanceTo(Vec3.atCenterOf(pos)) + 0.75)
             .filter(pos -> target.position().distanceTo(Vec3.atCenterOf(pos)) <= EXPLOSIVE_TARGET_MAX)
             .filter(pos -> withinBlockReach(mc,
                 Vec3.atCenterOf(pos.below()).add(0.0, 0.5, 0.0)))
