@@ -114,7 +114,9 @@ public final class CombatBrain {
             return;
         }
 
-        attackTarget(mc, target);
+        // One primary combat action per tick. Prevent a melee hit from
+        // immediately being followed by a hotbar switch and explosive use.
+        if (attackTarget(mc, target)) return;
 
         if (explosiveCooldown == 0) {
             if (crystalAura(mc, target)) {
@@ -271,13 +273,13 @@ public final class CombatBrain {
         hudTicks = 20;
     }
 
-    private void attackTarget(Minecraft mc, Player target) {
-        if (mc.player.distanceTo(target) > MELEE_RANGE || !mc.player.hasLineOfSight(target)) return;
+    private boolean attackTarget(Minecraft mc, Player target) {
+        if (mc.player.distanceTo(target) > MELEE_RANGE || !mc.player.hasLineOfSight(target)) return false;
         // Do not keep forcing the sword slot while the vanilla attack cooldown
         // is charging; that would fight crystal/anchor item selection every tick.
-        if (meleeCooldown > 0 || mc.player.getAttackStrengthScale(0.5f) < 0.90f) return;
+        if (meleeCooldown > 0 || mc.player.getAttackStrengthScale(0.5f) < 0.90f) return false;
         int swordSlot = findSword(mc);
-        if (swordSlot < 0) return;
+        if (swordSlot < 0) return false;
         selectSlot(mc, swordSlot);
 
         // Sprint-hit knockback works with ordinary swords too; Knockback enchantment
@@ -286,6 +288,7 @@ public final class CombatBrain {
         mc.gameMode.attack(mc.player, target);
         mc.player.swing(InteractionHand.MAIN_HAND);
         meleeCooldown = 1;
+        return true;
     }
 
     private int findSword(Minecraft mc) {
