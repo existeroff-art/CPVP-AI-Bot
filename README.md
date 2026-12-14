@@ -71,3 +71,12 @@ All visuals use a small fixed particle count; no shaders, animated textures, or 
 - Escape pearls now aim slightly upward; the previous downward pitch could drop the pearl close to the player.
 - Pearl throws are suppressed while using an item or riding.
 - These are client-side heuristics. Pearl landing, server inventory sync, explosive damage and combat timing still require live testing.
+
+
+## v0.14.0 analysis and action arbitration
+
+- Target ranking now considers distance, health, armor, relative closing speed, line of sight, held explosive items and offhand totem state.
+- Crystal and anchor placement use a conservative relative-distance preference so candidate explosive positions are closer to the target than to the local player.
+- Melee and explosive actions are serialized: when a melee hit is issued, the controller does not also switch items and issue an explosive action in that same tick.
+- The explosive-position check is only a distance heuristic. It is not a complete Minecraft explosion exposure/damage simulator.
+- Live server testing is still required for inventory synchronization, damage, latency and actual combat outcomes.
