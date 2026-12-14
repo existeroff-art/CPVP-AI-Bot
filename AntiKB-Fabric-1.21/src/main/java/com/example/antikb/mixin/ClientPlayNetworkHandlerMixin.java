@@ -23,19 +23,17 @@ public abstract class ClientPlayNetworkHandlerMixin {
             return;
         }
 
-        double x = packet.getVelocityX();
-        double y = packet.getVelocityY();
-        double z = packet.getVelocityZ();
+        // Packet components are fixed-point values scaled by 8000.
+        double x = packet.getVelocityX() / 8000.0;
+        double y = packet.getVelocityY() / 8000.0;
+        double z = packet.getVelocityZ() / 8000.0;
 
-        // Ignore packets without meaningful horizontal velocity.
         if (x * x + z * z < 1.0E-8) {
             return;
         }
 
-        // Reverse the horizontal component; keep vertical velocity unchanged.
         client.player.setVelocity(-x, y, -z);
         client.player.velocityModified = true;
-
         CameraFlick.trigger(client.player);
     }
 }
