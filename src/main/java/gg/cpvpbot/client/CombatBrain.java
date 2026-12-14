@@ -135,8 +135,17 @@ public final class CombatBrain {
             .filter(p -> isValidTarget(mc, p))
             .min(Comparator.comparingDouble(p -> targetScore(mc, p)))
             .orElse(null);
+
+        // Target switching has hysteresis: do not abandon the current opponent
+        // for a marginal score fluctuation or a one-tick line-of-sight change.
+        if (isValidTarget(mc, locked) && next != null && next != locked) {
+            double currentScore = targetScore(mc, locked);
+            double nextScore = targetScore(mc, next);
+            if (nextScore > currentScore * 0.82) next = locked;
+        }
+
         lockedTargetId = next == null ? null : next.getUUID();
-        targetLockTicks = next == null ? 0 : 8;
+        targetLockTicks = next == null ? 0 : 10;
         return next;
     }
 
@@ -246,10 +255,12 @@ public final class CombatBrain {
 
     private void attackTarget(Minecraft mc, Player target) {
         if (mc.player.distanceTo(target) > MELEE_RANGE || !mc.player.hasLineOfSight(target)) return;
+        // Do not keep forcing the sword slot while the vanilla attack cooldown
+        // is charging; that would fight crystal/anchor item selection every tick.
+        if (meleeCooldown > 0 || mc.player.getAttackStrengthScale(0.5f) < 0.90f) return;
         int swordSlot = findSword(mc);
         if (swordSlot < 0) return;
         selectSlot(mc, swordSlot);
-        if (meleeCooldown > 0 || mc.player.getAttackStrengthScale(0.5f) < 0.90f) return;
 
         // Sprint-hit knockback works with ordinary swords too; Knockback enchantment
         // adds to it when present. Keep the hit inside vanilla attack reach/cooldown.
@@ -286,10 +297,12 @@ public final class CombatBrain {
         double horizontal = Math.sqrt(delta.x * delta.x + delta.z * delta.z);
         float yaw = (float) (Math.toDegrees(Math.atan2(delta.z, delta.x)) - 90.0);
         float pitch = Mth.clamp((float) -Math.toDegrees(Math.atan2(delta.y, horizontal)), -88.0f, 88.0f);
+        // Bounded smoothing avoids abrupt camera snaps while retaining enough
+        // correction speed to track ordinary strafing targets.
         mc.player.setYRot(mc.player.getYRot()
-            + Mth.clamp(Mth.wrapDegrees(yaw - mc.player.getYRot()), -35.0f, 35.0f));
+            + Mth.clamp(Mth.wrapDegrees(yaw - mc.player.getYRot()), -18.0f, 18.0f));
         mc.player.setXRot(mc.player.getXRot()
-            + Mth.clamp(pitch - mc.player.getXRot(), -25.0f, 25.0f));
+            + Mth.clamp(pitch - mc.player.getXRot(), -12.0f, 12.0f));
     }
 
     /**
@@ -366,6 +379,7 @@ public final class CombatBrain {
     private void tryAutomaticPearl(Minecraft mc, Player target) {
         int pearlSlot = findHotbarItem(mc, Items.ENDER_PEARL);
         if (pearlPending || pearlRetryTicks > 0 || pearlSlot < 0
+                || mc.player.isUsingItem() || mc.player.isPassenger()
                 || mc.player.getCooldowns().isOnCooldown(mc.player.getInventory().getItem(pearlSlot))
                 || !mc.player.hasLineOfSight(target)) return;
 
@@ -382,7 +396,9 @@ public final class CombatBrain {
             Vec3 away = mc.player.position().subtract(target.position());
             float yaw = (float) (Math.toDegrees(Math.atan2(away.z, away.x)) - 90.0);
             mc.player.setYRot(yaw);
-            mc.player.setXRot(28.0f);
+            // Positive pitch aims down and drops the pearl near the player's feet.
+            // A slight upward angle gives an escape pearl useful horizontal travel.
+            mc.player.setXRot(-12.0f);
         } else {
             // Offensive pearl follows the already-updated target aim; no reach or
             // projectile manipulation is used.
