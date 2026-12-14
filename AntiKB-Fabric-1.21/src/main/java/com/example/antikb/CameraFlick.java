@@ -2,30 +2,41 @@ package com.example.antikb;
 
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.entity.Entity;
 
-/** Brief 120-degree camera snap, restored at the end of the next render pass. */
+/** Applies a one-frame 120-degree camera turn after local-player knockback. */
 public final class CameraFlick {
+    private static final float TURN_DEGREES = 120.0F;
+    private static ClientPlayerEntity targetPlayer;
     private static boolean restorePending;
-    private static float originalYaw;
+    private static boolean appliedThisFrame;
 
     private CameraFlick() {}
 
     public static void trigger(ClientPlayerEntity player) {
         if (player == null) return;
 
-        if (!restorePending) {
-            originalYaw = player.getYaw();
-        }
-        player.setYaw(originalYaw + 120.0F);
+        targetPlayer = player;
         restorePending = true;
+        appliedThisFrame = false;
     }
 
-    public static void restoreAfterRender(MinecraftClient client) {
-        if (!restorePending) return;
+    public static boolean shouldApply(Entity focusedEntity) {
+        return restorePending && !appliedThisFrame && focusedEntity == targetPlayer;
+    }
 
-        if (client.player != null) {
-            client.player.setYaw(originalYaw);
-        }
+    public static float getTurnedYaw(float originalCameraYaw) {
+        return originalCameraYaw + TURN_DEGREES;
+    }
+
+    public static void markApplied() {
+        appliedThisFrame = true;
+    }
+
+    /** Clear the one-frame camera request after the frame has been rendered. */
+    public static void restoreAfterRender(MinecraftClient client) {
         restorePending = false;
+        appliedThisFrame = false;
+        targetPlayer = null;
     }
 }
